@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { supabaseServer } from "@/lib/supabase/server";
 import { env, studentEmail } from "@/lib/env";
+import { SERVICE_DOWN, isServiceDown } from "@/lib/authErrors";
 
 export type FormState = { error?: string; message?: string } | undefined;
 
@@ -26,7 +27,7 @@ export async function signUpParent(_: FormState, form: FormData): Promise<FormSt
       emailRedirectTo: `${env.siteUrl()}/auth/callback?next=/parent`,
     },
   });
-  if (error) return { error: error.message };
+  if (error) return { error: isServiceDown(error) ? SERVICE_DOWN : error.message };
   if (!data.session) return { message: "Check your email for a link to confirm your account, then log in." };
   redirect("/parent");
 }
@@ -39,6 +40,7 @@ export async function signIn(_: FormState, form: FormData): Promise<FormState> {
   const email = id.includes("@") ? id : studentEmail(id);
   const supabase = await supabaseServer();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
+  if (isServiceDown(error)) return { error: SERVICE_DOWN };
   if (error) return { error: "That username or password didn't match. Check them and try again." };
   const {
     data: { user },
@@ -68,10 +70,13 @@ export async function requestPasswordReset(_: FormState, form: FormData): Promis
     return { error: "Enter the email address of a parent account. Children's passwords are reset by their parent." };
   }
   const supabase = await supabaseServer();
-  await supabase.auth.resetPasswordForEmail(email, {
+  const { error } = await supabase.auth.resetPasswordForEmail(email, {
     redirectTo: `${env.siteUrl()}/auth/callback?next=/update-password`,
   });
-  // Same message either way, so the form can't be used to find out who has an account.
+  if (error) console.error("requestPasswordReset:", error.status, error.message);
+  // An outage says nothing about who has an account, so it is safe to report.
+  if (isServiceDown(error)) return { error: SERVICE_DOWN };
+  // Otherwise the same message either way, so the form can't be used to find out who has an account.
   return { message: "If that email has an account, a reset link is on its way." };
 }
 
@@ -80,6 +85,6 @@ export async function updatePassword(_: FormState, form: FormData): Promise<Form
   if (password.length < 10) return { error: "Use at least 10 characters." };
   const supabase = await supabaseServer();
   const { error } = await supabase.auth.updateUser({ password });
-  if (error) return { error: error.message };
+  if (error) return { error: isServiceDown(error) ? SERVICE_DOWN : error.message };
   return { message: "Password changed. You can carry on." };
 }
